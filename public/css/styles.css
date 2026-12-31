@@ -308,6 +308,62 @@ button.brand:hover {
   background: var(--db);
 }
 
+.team-song-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.team-song-btn .song-note {
+  display: inline-block;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.team-song-btn.playing {
+  background: var(--yellow);
+}
+
+.team-song-btn.playing .song-note {
+  animation: bgmBeat 0.8s ease-in-out infinite;
+}
+
+.stage-song-btn {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: var(--white);
+  color: var(--ink);
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: 2px 2px 0 rgba(23, 20, 15, 0.8);
+  transition: transform 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+}
+
+.stage-song-btn:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--ink);
+  background: var(--yellow-soft);
+}
+
+.stage-song-btn.playing {
+  background: var(--yellow);
+}
+
+@keyframes bgmBeat {
+  0%,
+  100% {
+    transform: scale(1) rotate(-6deg);
+  }
+  50% {
+    transform: scale(1.22) rotate(6deg);
+  }
+}
+
 .btn-primary,
 .btn-ghost,
 .btn-soft,
@@ -3941,6 +3997,15 @@ button.brand:hover {
   .turn-pill {
     padding: 5px 9px;
     font-size: 10.5px;
+  }
+
+  .stage-song-btn {
+    height: 26px;
+    padding: 0 8px;
+  }
+
+  .stage-song-btn .song-label {
+    display: none;
   }
 
   .countdown {

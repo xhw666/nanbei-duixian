@@ -37,6 +37,7 @@ const MIME = {
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
   '.ico': 'image/x-icon',
+  '.mp3': 'audio/mpeg',
 };
 
 class HttpError extends Error {
@@ -833,7 +834,45 @@ export function createArenaServer(options = {}) {
       'Cache-Control': ext === '.html' || ext === '.js' || ext === '.css' ? 'no-cache' : 'public, max-age=3600',
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'same-origin',
+      'Accept-Ranges': 'bytes',
     };
+
+    // 支持 HTTP Range：iOS Safari 播放音频时依赖 206 Partial Content
+    const range = typeof req.headers.range === 'string' ? req.headers.range : '';
+    const rangeMatch = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+    if (rangeMatch && (rangeMatch[1] || rangeMatch[2])) {
+      let start;
+      let end;
+      if (rangeMatch[1] === '') {
+        const suffixLength = Number(rangeMatch[2]);
+        start = Math.max(0, stat.size - suffixLength);
+        end = stat.size - 1;
+      } else {
+        start = Number(rangeMatch[1]);
+        end = rangeMatch[2] === '' ? stat.size - 1 : Number(rangeMatch[2]);
+      }
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= stat.size) {
+        res.writeHead(416, { 'Content-Range': `bytes */${stat.size}`, 'Accept-Ranges': 'bytes' });
+        res.end();
+        return;
+      }
+      end = Math.min(end, stat.size - 1);
+      const rangeHeaders = {
+        ...headers,
+        'Content-Length': end - start + 1,
+        'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+      };
+      res.writeHead(206, rangeHeaders);
+      if (method === 'HEAD') {
+        res.end();
+        return;
+      }
+      const rangeStream = fs.createReadStream(filePath, { start, end });
+      rangeStream.on('error', () => res.destroy());
+      rangeStream.pipe(res);
+      return;
+    }
+
     res.writeHead(200, headers);
     if (method === 'HEAD') {
       res.end();

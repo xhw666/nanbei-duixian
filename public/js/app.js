@@ -45,6 +45,11 @@ const state = {
   mode: localStorage.getItem('nb_mode') === 'room' ? 'room' : 'solo',
   sound: localStorage.getItem('nb_sound') !== 'off',
   publicUrl: '',
+  teamMusic: {
+    audio: null,
+    side: null,
+    blockedNotified: false,
+  },
   modal: null,
   creating: false,
   single: {
@@ -66,6 +71,7 @@ const state = {
     resultAnnounced: false,
     pending: false,
     leaving: false,
+    startedByMe: null,
   },
   ui: {
     actionId: 'normal',
@@ -257,14 +263,172 @@ function eventSound(ev) {
   return 'hit';
 }
 
-function toggleSound() {
-  state.sound = !state.sound;
-  localStorage.setItem('nb_sound', state.sound ? 'on' : 'off');
+function reflectSoundButtons() {
   for (const btn of $$('[data-action="toggle-sound"]', app)) {
     btn.setAttribute('aria-pressed', String(state.sound));
     btn.textContent = state.sound ? '♪ 音效 开' : '♪ 音效 关';
   }
+}
+
+function toggleSound() {
+  state.sound = !state.sound;
+  localStorage.setItem('nb_sound', state.sound ? 'on' : 'off');
+  reflectSoundButtons();
+  if (!state.sound) {
+    stopTeamSong();
+  } else {
+    updateTeamSongButtons();
+  }
   if (state.sound) playSound('click');
+}
+
+/* ───────────────────────── 队歌（入场 BGM） ───────────────────────── */
+
+const TEAM_SONG_SRC = { gd: '/audio/gd-team.mp3', db: '/audio/db-team.mp3' };
+
+function getTeamAudio() {
+  if (!state.teamMusic.audio) {
+    const audio = new Audio();
+    audio.preload = 'auto';
+    audio.loop = false;
+    audio.volume = 0.62;
+    const sync = () => updateTeamSongButtons();
+    audio.addEventListener('play', sync);
+    audio.addEventListener('pause', sync);
+    audio.addEventListener('ended', sync);
+    state.teamMusic.audio = audio;
+  }
+  return state.teamMusic.audio;
+}
+
+function currentTeamSide() {
+  if (state.context === 'room') {
+    if (state.screen !== 'lobby' && state.screen !== 'battle') return null;
+    const me = state.room.room?.players?.find((p) => p.id === state.room.playerId);
+    return me?.side === 'gd' || me?.side === 'db' ? me.side : null;
+  }
+  if (state.screen === 'draft' || state.screen === 'battle') {
+    return state.single.side === 'gd' || state.single.side === 'db' ? state.single.side : null;
+  }
+  return null;
+}
+
+function ensureTeamSongSource(side) {
+  const audio = getTeamAudio();
+  const wanted = new URL(TEAM_SONG_SRC[side], location.href).href;
+  if (audio.src !== wanted) {
+    audio.pause();
+    audio.src = TEAM_SONG_SRC[side];
+    audio.load();
+    state.teamMusic.side = side;
+    state.teamMusic.blockedNotified = false;
+  }
+  return audio;
+}
+
+function playTeamSong(side, { restart = true, notify = true } = {}) {
+  if (side !== 'gd' && side !== 'db') return;
+  if (!state.sound) return;
+  const audio = ensureTeamSongSource(side);
+  if (restart) {
+    try {
+      audio.currentTime = 0;
+    } catch {
+      /* 音频还没加载出时长时忽略 */
+    }
+  }
+  let promise;
+  try {
+    promise = audio.play();
+  } catch {
+    promise = null;
+  }
+  if (promise && typeof promise.catch === 'function') {
+    promise.catch((err) => {
+      updateTeamSongButtons();
+      if (!notify || state.teamMusic.blockedNotified) return;
+      state.teamMusic.blockedNotified = true;
+      if (err && err.name === 'NotAllowedError') {
+        toast('浏览器拦了一下自动播放，点一下场上的“队歌”按钮就能听。', 'info');
+      } else {
+        toast('队歌没加载出来，点一下“队歌”按钮再试一次。', 'error');
+      }
+    });
+  }
+  updateTeamSongButtons();
+}
+
+function stopTeamSong() {
+  const audio = state.teamMusic.audio;
+  if (!audio) return;
+  audio.pause();
+  try {
+    audio.currentTime = 0;
+  } catch {
+    /* ignore */
+  }
+  updateTeamSongButtons();
+}
+
+function toggleTeamSong() {
+  const side = currentTeamSide();
+  if (!side) return;
+  if (!state.sound) {
+    state.sound = true;
+    localStorage.setItem('nb_sound', 'on');
+    reflectSoundButtons();
+    playSound('click');
+  }
+  const audio = ensureTeamSongSource(side);
+  if (!audio.paused) {
+    audio.pause();
+    updateTeamSongButtons();
+    return;
+  }
+  const dur = Number.isFinite(audio.duration) ? audio.duration : 0;
+  if (audio.ended || (dur > 0 && audio.currentTime >= dur - 0.05)) {
+    try {
+      audio.currentTime = 0;
+    } catch {
+      /* ignore */
+    }
+  }
+  let promise;
+  try {
+    promise = audio.play();
+  } catch {
+    promise = null;
+  }
+  if (promise && typeof promise.catch === 'function') {
+    promise.catch(() => {
+      toast('队歌没加载出来，检查一下网络再点一次。', 'error');
+      updateTeamSongButtons();
+    });
+  }
+  updateTeamSongButtons();
+}
+
+function updateTeamSongButtons() {
+  const side = currentTeamSide();
+  const audio = state.teamMusic.audio;
+  const playing = Boolean(side && audio && !audio.paused && !audio.ended && state.teamMusic.side === side);
+  const teamName = side ? SIDES[side].name : '';
+  for (const btn of $$('.team-song-btn', app)) {
+    btn.classList.toggle('playing', playing);
+    btn.setAttribute('aria-pressed', String(playing));
+    if (side) {
+      btn.setAttribute('aria-label', playing ? `暂停${teamName}队歌` : `播放${teamName}队歌`);
+      btn.title = playing ? '暂停队歌' : `播放${teamName}队歌`;
+      const label = btn.querySelector('.song-label');
+      if (label) label.textContent = `${teamName}队歌`;
+    }
+  }
+}
+
+function teamSongButtonHTML(side, extraClass = 'chip-btn') {
+  if (side !== 'gd' && side !== 'db') return '';
+  const teamName = SIDES[side].name;
+  return `<button class="team-song-btn ${extraClass}" type="button" data-action="toggle-team-song" aria-label="播放${teamName}队歌" aria-pressed="false" title="播放${teamName}队歌"><span class="song-note" aria-hidden="true">♪</span> <span class="song-label">${teamName}队歌</span></button>`;
 }
 
 /* ───────────────────────── 通用组件：品牌、顶栏、弹窗 ───────────────────────── */
@@ -309,7 +473,7 @@ function openRulesModal() {
     <div class="rules-list">
       ${ACTIONS.map((a) => `<div class="rule-item"><span class="rule-icon" aria-hidden="true">${a.icon}</span><div class="rule-text"><b>${a.name}</b><span>${a.desc}</span></div></div>`).join('')}
     </div>
-    <p class="rules-note"><b>友情提示：</b>只玩地域文化梗，不搞地域黑，不上升真人。开麦可以脑洞大开，但别真往心里去——输了就饮茶，赢了就整烧烤。好友房里还可以给队友“帮腔”，每人每 0.8 秒限一句。</p>
+    <p class="rules-note"><b>友情提示：</b>只玩地域文化梗，不搞地域黑，不上升真人。开麦可以脑洞大开，但别真往心里去——输了就饮茶，赢了就整烧烤。好友房里还可以给队友“帮腔”，每人每 0.8 秒限一句。<br /><br /><b>入场队歌：</b>广东队——《广东仔集合啰》原声片段（抖音 @鑫楷吖【涨粉中 求关注】）；东北队——《半生半醉半愚昧（废废已废废）》片段（抖音 @九道门·DJ鬼鬼于航）。进入阵营 / 开局时会自动播放一次，点场上的“队歌”按钮可以重播或暂停。</p>
     <div class="modal-actions"><button class="btn-primary" type="button" data-action="close-modal">知道了，开麦去</button></div>
   </div>`);
   requestAnimationFrame(() => $('[data-action="close-modal"]', modalRoot)?.focus());
@@ -530,6 +694,7 @@ function homePageHTML() {
 function renderHome() {
   state.screen = 'home';
   state.context = 'solo';
+  stopTeamSong();
   document.title = '南北对线局 · 5V5 嘴替联赛';
   app.innerHTML = homePageHTML();
 }
@@ -562,6 +727,7 @@ function startDraft(side) {
   state.screen = 'draft';
   renderDraft();
   scrollToTop();
+  playTeamSong(side);
 }
 
 function lineupSlotsHTML(side) {
@@ -611,7 +777,7 @@ function draftPageHTML() {
   const count = state.single.lineup.length;
   const ready = count === 5;
   return `<div class="page draft-page">
-    ${topbarHTML({ brandAction: 'back-home', extra: '<button class="chip-btn" type="button" data-action="back-home">← 重选阵营</button>' })}
+    ${topbarHTML({ brandAction: 'back-home', extra: `<button class="chip-btn" type="button" data-action="back-home">← 重选阵营</button>${teamSongButtonHTML(side, 'chip-btn')}` })}
     <main class="draft">
       <aside class="lineup-panel side-${side}">
         <div class="overline">STEP 02 · 点将</div>
@@ -648,6 +814,7 @@ function renderDraft() {
   state.screen = 'draft';
   document.title = `${SIDES[state.single.side].teamName} · 点将台`;
   app.innerHTML = draftPageHTML();
+  updateTeamSongButtons();
 }
 
 function toggleLineup(heroId) {
@@ -911,6 +1078,8 @@ function stageHTML(ctx, ev, isNewEvent) {
   const turnText = battle.over ? '本局收工' : `${turnInfo.name} · ${actor ? actor.name : '…'} 开麦`;
   const waiting = battle.over || !ctx.canAct;
   const noWait = ctx.mode === 'room' && !battle.over && ctx.canAct;
+  const musicSide = ctx.mode === 'room' ? (ctx.me?.side === 'gd' || ctx.me?.side === 'db' ? ctx.me.side : null) : ctx.allySide;
+  const songButton = musicSide ? teamSongButtonHTML(musicSide, 'stage-song-btn') : '';
 
   let countdown = '<span class="countdown hidden" id="countdown"></span>';
   if (ctx.mode === 'room' && !battle.over && ctx.room?.turnDeadline) {
@@ -923,6 +1092,7 @@ function stageHTML(ctx, ev, isNewEvent) {
     ${isUlt ? `<div class="ult-banner">⚡ 嘴替必杀 · ${esc(ev.actor.name)}</div>` : ''}
     <div class="stage-head">
       <span class="turn-pill${waiting ? ' waiting' : ''}" id="turnPill"><i aria-hidden="true"></i><span id="turnPillText">${esc(turnText)}</span></span>
+      ${songButton}
       ${countdown}
     </div>
     <div class="quote-area" id="quoteArea" aria-live="polite">${quoteAreaHTML(ctx, ev)}</div>
@@ -1154,6 +1324,7 @@ function renderBattle() {
   if (ev) state.ui.lastAnimatedEvent = ev.id;
   refreshBattleSelection();
   updateConnPill();
+  updateTeamSongButtons();
   if (isNewEvent) {
     const card = $('.result-actions .btn-primary:not(:disabled)', app);
     if (ctx.battle.over && card) requestAnimationFrame(() => card.focus({ preventScroll: true }));
@@ -1215,6 +1386,7 @@ function startSingleBattle() {
   scrollToTop();
   playSound('start');
   renderBattle();
+  playTeamSong(state.single.side);
   if (battle.turn !== state.single.side) scheduleSoloAi(1100);
 }
 
@@ -1237,6 +1409,7 @@ function rematchSolo() {
   scrollToTop();
   playSound('start');
   renderBattle();
+  playTeamSong(state.single.side);
   if (battle.turn !== state.single.side) scheduleSoloAi(1100);
 }
 
@@ -1251,6 +1424,7 @@ function redraftSolo() {
   state.ui.lastAnimatedEvent = 0;
   renderDraft();
   scrollToTop();
+  playTeamSong(state.single.side);
 }
 
 function exitSingle() {
@@ -1417,7 +1591,7 @@ function closeRoomStream() {
   state.room.connected = false;
 }
 
-function enterRoom(playerId, room) {
+function enterRoom(playerId, room, { autoMusic = true } = {}) {
   closeRoomStream();
   state.context = 'room';
   state.mode = 'room';
@@ -1432,6 +1606,7 @@ function enterRoom(playerId, room) {
   state.room.resultAnnounced = room.status === 'ended';
   state.room.pending = false;
   state.room.leaving = false;
+  state.room.startedByMe = null;
   sessionStorage.setItem(roomTokenKey(room.code), playerId);
 
   state.ui.busy = false;
@@ -1451,6 +1626,10 @@ function enterRoom(playerId, room) {
     renderBattle();
   }
   scrollToTop();
+  if (autoMusic) {
+    const me = room.players.find((p) => p.id === playerId);
+    if (me?.side === 'gd' || me?.side === 'db') playTeamSong(me.side);
+  }
 }
 
 async function createRoom(side, name) {
@@ -1595,6 +1774,7 @@ function handleRoomUpdate(room) {
       state.ui.line = '';
       state.ui.lastTurnKey = '';
       state.ui.lastAnimatedEvent = 0;
+      stopTeamSong();
     }
     state.screen = 'lobby';
     renderLobby();
@@ -1605,6 +1785,7 @@ function handleRoomUpdate(room) {
 
   const prevSig = prev && prev.battle ? battleSig(prev) : '';
   const nextSig = battleSig(room);
+  const enteringFromLobby = prev?.status === 'lobby';
   const enteringBattle = !prev || prev.status === 'lobby' || !prev.battle;
   const changed = state.screen !== 'battle' || prevSig !== nextSig || enteringBattle;
   const lastEv = room.battle.lastEvent;
@@ -1623,6 +1804,19 @@ function handleRoomUpdate(room) {
   if (!changed) return;
 
   renderBattle();
+
+  if (enteringFromLobby) {
+    const me = room.players.find((p) => p.id === state.room.playerId);
+    if (me?.side === 'gd' || me?.side === 'db') {
+      if (state.room.startedByMe === me.side) {
+        state.room.startedByMe = null;
+      } else {
+        playTeamSong(me.side);
+      }
+    } else {
+      state.room.startedByMe = null;
+    }
+  }
 
   if (room.status === 'ended') {
     if (!state.room.resultAnnounced) {
@@ -1660,6 +1854,7 @@ function renderLobby() {
   document.title = `好友房 ${room.code} · 南北对线局`;
   app.innerHTML = lobbyPageHTML(room);
   updateConnPill();
+  updateTeamSongButtons();
 }
 
 function takenHeroIds(room, side, exceptPlayerId) {
@@ -1738,6 +1933,7 @@ function lobbyPageHTML(room) {
           <code class="invite-code"><small>房号</small>${esc(room.code)}</code>
           <button class="btn-ghost" type="button" data-action="copy-invite">复制邀请链接</button>
           <button class="btn-ghost" type="button" data-action="copy-code">只复制房号</button>
+          ${me?.side === 'gd' || me?.side === 'db' ? teamSongButtonHTML(me.side, 'btn-ghost') : ''}
         </div>
         ${inviteNoteHTML(room)}
       </section>
@@ -1789,6 +1985,8 @@ async function roomStart() {
   const me = room?.players.find((p) => p.id === state.room.playerId);
   if (!room || room.status !== 'lobby' || !me?.isHost) return;
   state.room.pending = true;
+  state.room.startedByMe = me.side === 'gd' || me.side === 'db' ? me.side : null;
+  if (state.room.startedByMe) playTeamSong(state.room.startedByMe);
   const btn = $('[data-action="room-start"]', app);
   if (btn) {
     btn.disabled = true;
@@ -1804,6 +2002,7 @@ async function roomStart() {
     handleRoomUpdate(res.state);
   } catch (err) {
     state.room.pending = false;
+    state.room.startedByMe = null;
     toast(err.message || '开局失败，再试一次。', 'error');
     if (state.room.room?.status === 'lobby') renderLobby();
   }
@@ -1836,6 +2035,7 @@ async function sitAt(side, seat) {
       body: { playerId: state.room.playerId, side, seat },
     });
     handleRoomUpdate(res.state);
+    if (side === 'gd' || side === 'db') playTeamSong(side);
   } catch (err) {
     toast(err.message || '入座失败，再试一次。', 'error');
   }
@@ -1932,7 +2132,7 @@ async function resumeFromUrl(code) {
         method: 'POST',
         body: { playerId: saved, name: storedName() },
       });
-      enterRoom(data.playerId, data.state);
+      enterRoom(data.playerId, data.state, { autoMusic: false });
       return;
     } catch (err) {
       sessionStorage.removeItem(roomTokenKey(code));
@@ -1996,6 +2196,10 @@ function handleAction(action, ds, element) {
     }
     case 'toggle-sound': {
       toggleSound();
+      break;
+    }
+    case 'toggle-team-song': {
+      toggleTeamSong();
       break;
     }
     case 'back-home': {
