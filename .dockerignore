@@ -1,0 +1,12 @@
+node_modules
+.tools
+.csb
+screenshots
+tests
+scripts
+tools
+.git
+*.log
+README.md
+render.yaml
+start.bat

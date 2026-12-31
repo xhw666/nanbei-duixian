@@ -16,11 +16,20 @@
 - **好友房实时同步**：SSE 推送房间状态，选座、换将、开局、出招、帮腔、重开都会实时同步；掉线或 45 秒没出手由 AI 临时接管，刷新页面自动回到原座位。
 - **完整结算**：胜方、双方总输出、MVP，以及“复制战绩”。
 - **手机也能玩**：390×844 下首页、点将台、对战页均可用，战斗中角色卡改为横向滑动。
-- **零运行时依赖**：Node 内置模块 + 原生 ES Modules，无数据库、无构建步骤、无外部字体/CDN。音效由 WebAudio 即时合成。
+- **零运行时依赖**：Node 内置模块 + 原生 ES Modules，无数据库、无外部字体/CDN；`/play` 单文件页面由 `npm run build` 生成。音效由 WebAudio 即时合成。
 
 更多截图见 [screenshots/](screenshots/)。
 
-## 立即开玩
+## 在线直接玩（已部署）
+
+**固定地址：[https://nanbei-duixian.onrender.com](https://nanbei-duixian.onrender.com)**
+
+- 部署在 **Render 免费 Web Service**（新加坡节点，自动 HTTPS），源码仓库：[xhw666/nanbei-duixian](https://github.com/xhw666/nanbei-duixian)。
+- Render 免费实例闲置约 15 分钟后会自动休眠；休眠后的第一次打开需要等 30～60 秒唤醒，之后正常。
+- 好友房数据存在内存里，服务休眠、重启或重新部署后会清空；正在进行的房间请等这一局结束后再离开。
+- 也可以直接用单文件入口：`https://nanbei-duixian.onrender.com/play`。
+
+## 本地启动（开发 / 自托管）
 
 需要 **Node.js 20 或更高版本**（本项目在 Node 24 下开发验证）。
 
